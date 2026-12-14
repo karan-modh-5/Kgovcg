@@ -1,12 +1,7 @@
-import argparse
-import sys
-import re
-import ipaddress
-import os
-import math
-import time
+import argparse, sys, re, ipaddress, os, math, time, subprocess
+from collections import defaultdict
 
-version = "1.0.0" # Version of the script
+version = "1.0.0.1" # Version of the script
 
 # Variables for storing input parameters
 server_ip = ""
@@ -44,6 +39,7 @@ parser = argparse.ArgumentParser(description="Grandstream Open VPN configuration
 parser.add_argument("-v", action="store_true", help="Print version info")
 parser.add_argument("-i", help="OpenVPN IP Address")
 parser.add_argument("-p", type=str, default="1194", help="OpenVPN Port number")
+parser.add_argument("-V", "--verbose", action="store_true", help="Enable verbose mode")
 
 # Parse the command-line arguments
 args = parser.parse_args()
@@ -60,48 +56,81 @@ if args.p:
     if is_valid_port(args.p):
         server_port = args.p
 
+# Verbose flag
+VERBOSE_MODE = args.verbose
+
+def log_verbose(message):
+    """Print verbose messages if verbose mode is enabled."""
+    if VERBOSE_MODE:
+        print(f"{timestamp} | [Verbose] {message}")
+
 # Function to get the configuration file paths
 def get_config_file(project, vpn_type_index):
     global ca_cert, client_cert, client_key, kgovcg, script_directory, folder_path
     kgovcg = "kgovcg"
     script_directory = os.getcwd()  # Get the current script directory
     folder_path = os.path.join(script_directory, kgovcg, project)  # Set folder path based on project name
-    
     # Create the directory if it doesn't exist
     if not os.path.exists(folder_path):
         os.makedirs(folder_path)
-        print(f"Folder '{folder_path}' created successfully.")
+        log_verbose(f"Folder '{folder_path}' created successfully.")
     else:
-        print(f"Folder '{folder_path}' already exists.")
+        log_verbose(f"Folder '{folder_path}' already exists.")
+    subprocess.run(['powershell', '-Command', f'explorer {folder_path}'])
+    ca_crt_file_name = None
+    client_crt_file_name = None
+    client_key_file_name = None
+    while True:
+        input(f"\nPut '\033[94mCA certificate\033[0m', '\033[94mClient Certificate\033[0m' and '\033[94mClient Key\033[0m' files in opened folder location. \nThen press Enter: ")
+        folder_path_items = os.listdir(folder_path)
+        if folder_path_items != []:
+            for item in folder_path_items:
+                if not os.path.isdir(item):
+                    if "ca" in item.rsplit(".", 1)[-0].lower() and item.rsplit(".", 1)[-1] == "crt":
+                        ca_crt_file_name = item.rsplit(".", 1)[-0] + "." + item.rsplit(".", 1)[-1]
+                    if "client" in item.rsplit(".", 1)[-0].lower() and item.rsplit(".", 1)[-1] == "crt":
+                        client_crt_file_name = item.rsplit(".", 1)[-0] + "." + item.rsplit(".", 1)[-1]
+                    if "client" in item.rsplit(".", 1)[-0].lower() and item.rsplit(".", 1)[-1] == "key":
+                        client_key_file_name = item.rsplit(".", 1)[-0] + "." + item.rsplit(".", 1)[-1]
 
-    ca_cert_file = input("Enter CA Cert file name here:") or  "ca.crt"
+            if ca_crt_file_name and client_crt_file_name and client_key_file_name:
+                break
+                
+        if not ca_crt_file_name:
+            print("[\033[91mError\033[0m] '\033[91mCA Certificate\033[0m' file not found")
+        if not client_crt_file_name:
+            print("[\033[91mError\033[0m] '\033[91mClient Certificate\033[0m' file not found")
+        if not client_key_file_name:
+            print("[\033[91mError\033[0m] '\033[91mClient Key\033[0m' file not found")
+
+    ca_cert_file = os.path.join(folder_path, ca_crt_file_name)
     try:
         if ca_cert_file.split('.')[-1] == "crt":
             with open(ca_cert_file, mode='r', newline='') as ca_cert_load:
                 extract_ca_cert = ca_cert_load.read().split('-----BEGIN CERTIFICATE-----')[1].split('-----END CERTIFICATE-----')
                 ca_cert = "-----BEGIN CERTIFICATE-----" + extract_ca_cert[0] + "-----END CERTIFICATE-----"
         else:
-            print("[Error] Can not find CA certificate File")
+            print("[\033[91mError\033[0m] Can not find '\033[91mCA Certificate\033[0m' File")
     except:
-        print("[Error] Selected ca certificate file is invalid.")
+        print("[\033[91mError\033[0m] Selected '\033[91mCA Certificate\033[0m' file is invalid.")
     if vpn_type_index in (1, 3):
-        client_cert_file = input("Enter client Cert file name here:") or "client.crt"
-        client_key_file = input("Enter client key file name here:") or "client.key"
+        client_cert_file = os.path.join(folder_path, client_crt_file_name)
+        client_key_file = os.path.join(folder_path, client_key_file_name)
         try:
             if client_cert_file.split('.')[-1] == "crt":
                 with open(client_cert_file, mode='r', newline='') as client_cert_load:
                     extract_client_cert = client_cert_load.read().split('-----BEGIN CERTIFICATE-----')[1].split('-----END CERTIFICATE-----')
                     client_cert = "-----BEGIN CERTIFICATE-----" + extract_client_cert[0] + "-----END CERTIFICATE-----"
             else:
-                print("[Error] Selected client certificate file is invalid.")
+                print("[\033[91mError\033[0m] Selected '\033[91mClient Certificate\033[0m' file is invalid.")
             if client_key_file.split('.')[-1] == "key":
                 with open(client_key_file, mode='r', newline='') as client_key_load:
                     extract_client_key = client_key_load.read().split('-----BEGIN PRIVATE KEY-----')[1].split('-----END PRIVATE KEY-----')
                     client_key = "-----BEGIN PRIVATE KEY-----" + extract_client_key[0] + "-----END PRIVATE KEY-----"
             else:
-                print("[Error] Selected client key file is invalid.")
+                print("[\033[91mError\033[0m] Selected '\033[91mClient Key\033[0m' file is invalid.")
         except:
-            print("[Error] Can not find Client certificate or key")
+            print("[\033[91mError\033[0m] Can not find '\033[91mClient Certificate\033[0m' or key")
         return ca_cert, client_cert, client_key
     return ca_cert
 
@@ -187,15 +216,16 @@ def main(server_ip, server_port):
 
     types = {1:"SSL VPN", 2:"User Authentication VPN", 3:"SSL + User Authentication"}
     vpn_type_index, vpn_type = choose_type(types)
-    print(vpn_type_index, vpn_type)
+    log_verbose(str(vpn_type_index) + str(vpn_type))
     get_config_file(site_name, vpn_type_index)
     config_file_content = generate_config_file(server_ip,server_port,vpn_type_index)
-    print(config_file_content)
+    log_verbose(config_file_content)
     openvpn_config_file_path = folder_path + "\\" + site_name + "-" + "kgovcg.ovpn"
     try:
         with open(openvpn_config_file_path, 'w') as file:
             file.write(config_file_content)
-        print(f"File '{openvpn_config_file_path}' created and content saved successfully!")
+        log_verbose(f"File '{openvpn_config_file_path}' created and content saved successfully!")
+        print(f"\nOpenVPN Configuration File created in the same opened folder location \nFile name: \033[92m" + site_name + "-" + "kgovcg.ovpn\033[0m")
     except Exception as e:
         print(f"An error occurred: {e}")
 
